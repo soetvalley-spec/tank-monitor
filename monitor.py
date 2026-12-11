@@ -206,13 +206,15 @@ class DashboardCapture:
             w = self.widgets.get(wid, {})
             label = self.msg_labels.get(wid) or w.get("label") or ""
             group = w.get("group", "")
-            name = label or group or wid
-            if label and group and group.lower() not in label.lower():
-                full = f"{group} - {label}"
-            else:
-                full = name
-            out.append({"id": wid, "name": full, "label": label, "group": group,
+            out.append({"id": wid, "name": label or group or wid, "label": label, "group": group,
                         "type": w.get("type", ""), "value": num, "raw": raw})
+        # If two widgets share a label, add their group name to tell them apart.
+        counts = {}
+        for r in out:
+            counts[r["name"]] = counts.get(r["name"], 0) + 1
+        for r in out:
+            if counts[r["name"]] > 1 and r["group"] and r["group"] != r["name"]:
+                r["name"] = f"{r['group']} - {r['name']}"
         return out
 
 
@@ -246,10 +248,29 @@ def read_dashboard(url, user, password, wait_s=20):
                     pass
         page.on("response", on_response)
 
+        # Many dashboards (incl. Solestial) use a login form that sets a cookie.
+        if user:
+            login_url = env("LOGIN_URL") or origin + "/"
+            page.goto(login_url, wait_until="domcontentloaded", timeout=60000)
+            pw = page.locator("input[type=password]")
+            if pw.count() > 0:
+                page.locator("input[name=username], input[type=email], "
+                             "input[type=text]").first.fill(user)
+                pw.first.fill(password)
+                submit = page.locator("input[type=submit], button[type=submit], button").first
+                try:
+                    with page.expect_navigation(timeout=20000):
+                        submit.click()
+                except Exception:  # noqa: BLE001
+                    page.wait_for_timeout(3000)
+                print("Logged in via form at", login_url,
+                      "- cookies:", ", ".join(c["name"] for c in ctx.cookies()) or "none")
+
         resp = page.goto(url, wait_until="domcontentloaded", timeout=60000)
         if resp is not None and resp.status == 401:
             browser.close()
-            raise RuntimeError("Dashboard refused the username/password (HTTP 401).")
+            raise RuntimeError("Dashboard refused the username/password (HTTP 401). "
+                               "Check DASHBOARD_USER and DASHBOARD_PASS.")
         if resp is not None and resp.status >= 400:
             browser.close()
             raise RuntimeError(f"Dashboard returned HTTP {resp.status}.")
