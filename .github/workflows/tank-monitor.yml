@@ -3,12 +3,17 @@ name: Tank level monitor
 on:
   schedule:
     - cron: "*/10 * * * *"   # every 10 minutes (GitHub may run it a few minutes late)
+    # Status reports Mon-Fri. Times are UTC (South Africa = UTC+2) and set a few
+    # minutes early because GitHub often starts scheduled runs late:
+    - cron: "27 5 * * 1-5"    # ~07:30
+    - cron: "27 12 * * 1-5"   # ~14:30
+    - cron: "57 13 * * 1-5"   # ~16:00
   workflow_dispatch:
     inputs:
       mode:
-        description: "check = normal run, test = send a notification with the current readings"
+        description: "check = normal run, report = send both tank levels, test = send a notification with all readings"
         type: choice
-        options: [check, test]
+        options: [check, report, test]
         default: test
 
 permissions:
@@ -16,13 +21,17 @@ permissions:
   contents: read
 
 concurrency:
-  group: tank-monitor
+  # Regular checks queue one at a time; status reports run in their own lane
+  # so they are never skipped.
+  group: tank-monitor-${{ (github.event_name == 'schedule' && github.event.schedule != '*/10 * * * *') && 'report' || 'check' }}
   cancel-in-progress: false
 
 jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    env:
+      RUN_MODE: ${{ github.event.inputs.mode || ((github.event_name == 'schedule' && github.event.schedule != '*/10 * * * *') && 'report' || 'check') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -60,11 +69,11 @@ jobs:
           TANK_LABELS: ${{ vars.TANK_LABELS }}
           THRESHOLDS: ${{ vars.THRESHOLDS }}
           RESET_MARGIN: ${{ vars.RESET_MARGIN }}
-          MODE: ${{ github.event.inputs.mode || 'check' }}
+          MODE: ${{ env.RUN_MODE }}
         run: python monitor.py
 
       - name: Save alert memory
-        if: always()
+        if: always() && env.RUN_MODE != 'report'
         uses: actions/cache/save@v4
         with:
           path: state.json
