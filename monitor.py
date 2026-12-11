@@ -315,16 +315,32 @@ def readings_from_dom(cards):
 
 
 def pick_tanks(readings):
-    wanted = [w.strip().lower() for w in env("TANK_LABELS").split(",") if w.strip()]
+    """Choose which readings are tank levels.
+
+    TANK_LABELS (optional): comma-separated widget names, matched exactly
+    (case-insensitive). "Widget name=Display name" renames it in alerts, e.g.
+    "Tank 3 Reservoir=Valley Tank,Nursery Tank".
+    Default: every gauge widget with a 0-100 value; if there are no gauges,
+    widgets whose name contains "tank" or "level".
+    """
+    spec = [w.strip() for w in env("TANK_LABELS").split(",") if w.strip()]
     tanks = []
-    for r in readings:
-        hay = f"{r['label']} {r['group']} {r['name']}".lower()
-        if wanted:
-            if any(w in hay for w in wanted):
-                tanks.append(r)
-        elif ("tank" in hay or "level" in hay) and 0 <= r["value"] <= 100:
-            tanks.append(r)
-    # one entry per name (keep the first)
+    if spec:
+        for item in spec:
+            src, _, show = item.partition("=")
+            src = src.strip().lower()
+            for r in readings:
+                if src in (r["label"].lower(), r["name"].lower()):
+                    tanks.append(dict(r, name=show.strip() or r["name"]))
+                    break
+            else:
+                print(f"!! TANK_LABELS: no widget called {item.partition('=')[0].strip()!r} found")
+    else:
+        tanks = [r for r in readings if r["type"] == "gauge" and 0 <= r["value"] <= 100]
+        if not tanks:
+            tanks = [r for r in readings
+                     if any(k in r["name"].lower() for k in ("tank", "level"))
+                     and 0 <= r["value"] <= 100]
     seen, uniq = set(), []
     for t in tanks:
         if t["name"] not in seen:
@@ -427,10 +443,11 @@ def main():
     if mode == "test":
         lines = ["Tanks being watched:"]
         lines += [f"  • {t['name']}: {fmt(t['value'])}%" for t in tanks]
-        others = [r for r in readings if r not in tanks]
+        tank_ids = {t["id"] for t in tanks}
+        others = [r for r in readings if r["id"] not in tank_ids and r["type"] in ("gauge", "numeric")]
         if others:
-            lines.append("Other values on the page:")
-            lines += [f"  • {r['name']}: {r['raw']}" for r in others[:25]]
+            lines.append("Other numbers on the page (not watched):")
+            lines += [f"  • {r['name']}: {r['raw']}" for r in others[:12]]
         ok = notify("\n".join(lines), title=f"Tank monitor test ({now})", tags="test_tube")
         save_state(state_path, state)
         return 0 if ok else 1
