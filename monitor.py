@@ -23,7 +23,8 @@ Settings come from environment variables (GitHub Actions secrets/variables):
   RESET_MARGIN        optional: % above a mark a tank must recover before that
                       mark can alert again (default 3)
   STATE_FILE          optional: where alert state is kept (default state.json)
-  MODE                "check" (default) or "test" (sends a notification listing every
+  MODE                "check" (default), "report" (check + send both levels as a
+                      status message) or "test" (sends a notification listing every
                       value found, so you can confirm notifications + the readings)
 """
 
@@ -426,6 +427,10 @@ def main():
                                "Set TANK_LABELS to the tank names shown on the page.")
     except Exception as e:  # noqa: BLE001
         print("!! Read failed:", e)
+        if mode == "report":
+            notify(str(e), title="Tank level report: could not read the dashboard",
+                   priority=4, tags="warning")
+            return 1
         fails = state.get("consecutive_failures", 0) + 1
         state["consecutive_failures"] = fails
         if mode == "test":
@@ -434,6 +439,11 @@ def main():
             notify(str(e), title=f"Tank monitor: dashboard unreadable ({fails} checks in a row)", priority=4, tags="warning")
         save_state(state_path, state)
         return 1
+
+    if mode == "report":  # status message only; leaves alert memory untouched
+        stamp = datetime.now(SAST).strftime("%H:%M")
+        body = "\n".join(f"{t['name']}: {fmt(t['value'])}%" for t in tanks)
+        return 0 if notify(body, title=f"Tank levels at {stamp}", tags="bar_chart") else 1
 
     if state.get("consecutive_failures", 0) >= FAIL_ALERT_AFTER and mode != "test":
         notify("Tank readings are coming through again.", title="Tank monitor: back online", tags="white_check_mark")
